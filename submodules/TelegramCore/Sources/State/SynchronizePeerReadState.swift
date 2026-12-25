@@ -2,6 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
+import AyuGram
 
 
 private enum PeerReadStateMarker: Equatable {
@@ -437,6 +438,11 @@ func synchronizePeerReadState(network: Network, postbox: Postbox, stateManager: 
 
     return keepsReadState
     |> mapToSignal { keepsReadState -> Signal<Never, PeerReadStateValidationError> in
+        if AyuSettings.shared.hideReadReceipts {
+            // AyuGram Ghost: read locally, never push the read mark to the server.
+            return confirmSynchronized(postbox: postbox, peerId: peerId)
+            |> ignoreValues
+        }
         if !keepsReadState {
             return confirmSynchronized(postbox: postbox, peerId: peerId)
             |> ignoreValues

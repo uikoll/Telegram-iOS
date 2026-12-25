@@ -3,6 +3,7 @@ internal import TelegramApi
 import Postbox
 import SwiftSignalKit
 import MtProtoKit
+import AyuGram
 
 private typealias SignalKitTimer = SwiftSignalKit.Timer
 
@@ -17,6 +18,7 @@ private final class AccountPresenceManagerImpl {
     private var onlineTimer: SignalKitTimer?
     
     private var wasOnline: Bool = false
+    private var settingsObserver: NSObjectProtocol?
     
     init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
         self.queue = queue
@@ -33,16 +35,39 @@ private final class AccountPresenceManagerImpl {
                 self.updatePresence(value)
             }
         })
+        
+        self.settingsObserver = NotificationCenter.default.addObserver(forName: AyuSettings.changedNotification, object: nil, queue: nil) { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            strongSelf.queue.async {
+                if AyuSettings.shared.hideOnlineStatus {
+                    strongSelf.onlineTimer?.invalidate()
+                    strongSelf.onlineTimer = nil
+                    strongSelf.currentRequestDisposable.set(nil)
+                    strongSelf.isPerformingUpdate.set(false)
+                } else if strongSelf.wasOnline {
+                    strongSelf.updatePresence(true)
+                }
+            }
+        }
     }
     
     deinit {
         assert(self.queue.isCurrent())
+        if let settingsObserver = self.settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
         self.shouldKeepOnlinePresenceDisposable?.dispose()
         self.currentRequestDisposable.dispose()
         self.onlineTimer?.invalidate()
     }
     
     private func updatePresence(_ isOnline: Bool) {
+        if AyuSettings.shared.hideOnlineStatus {
+            // AyuGram Ghost: do not tell the server whether we are online.
+            return
+        }
         let request: Signal<Api.Bool, MTRpcError>
         if isOnline {
             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
