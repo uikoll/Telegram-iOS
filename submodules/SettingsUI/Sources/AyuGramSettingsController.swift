@@ -14,19 +14,22 @@ private final class AyuGramSettingsControllerArguments {
     let updateHideTyping: (Bool) -> Void
     let updateSaveDeletedMessages: (Bool) -> Void
     let cycleAutoCleanDays: () -> Void
+    let openSpy: () -> Void
 
     init(
         updateHideReadReceipts: @escaping (Bool) -> Void,
         updateHideOnlineStatus: @escaping (Bool) -> Void,
         updateHideTyping: @escaping (Bool) -> Void,
         updateSaveDeletedMessages: @escaping (Bool) -> Void,
-        cycleAutoCleanDays: @escaping () -> Void
+        cycleAutoCleanDays: @escaping () -> Void,
+        openSpy: @escaping () -> Void
     ) {
         self.updateHideReadReceipts = updateHideReadReceipts
         self.updateHideOnlineStatus = updateHideOnlineStatus
         self.updateHideTyping = updateHideTyping
         self.updateSaveDeletedMessages = updateSaveDeletedMessages
         self.cycleAutoCleanDays = cycleAutoCleanDays
+        self.openSpy = openSpy
     }
 }
 
@@ -45,13 +48,14 @@ private enum AyuGramSettingsEntry: ItemListNodeEntry {
     case spyHeader
     case spySaveDeleted(Bool)
     case spyAutoCleanLabel(String)
+    case spyArchive(Int)
     case spyFooter
 
     var section: ItemListSectionId {
         switch self {
         case .ghostHeader, .ghostReadReceipts, .ghostOnlineStatus, .ghostTyping, .ghostFooter:
             return AyuGramSettingsSection.ghost.rawValue
-        case .spyHeader, .spySaveDeleted, .spyAutoCleanLabel, .spyFooter:
+        case .spyHeader, .spySaveDeleted, .spyAutoCleanLabel, .spyArchive, .spyFooter:
             return AyuGramSettingsSection.spy.rawValue
         }
     }
@@ -74,8 +78,10 @@ private enum AyuGramSettingsEntry: ItemListNodeEntry {
             return 6
         case .spyAutoCleanLabel:
             return 7
-        case .spyFooter:
+        case .spyArchive:
             return 8
+        case .spyFooter:
+            return 9
         }
     }
 
@@ -112,6 +118,10 @@ private enum AyuGramSettingsEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Автоочистка удалённых", label: value, sectionId: self.section, style: .blocks, action: {
                 arguments.cycleAutoCleanDays()
             })
+        case let .spyArchive(count):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Сохранённые удалённые", label: count == 0 ? "" : "\(count)", sectionId: self.section, style: .blocks, action: {
+                arguments.openSpy()
+            })
         case .spyFooter:
             return ItemListTextItem(presentationData: presentationData, text: .plain("Удалённые сообщения сохраняются в архиве AyuGram. Автоочистка удаляет записи старше выбранного срока («Выкл.» — хранить бессрочно)."), sectionId: self.section)
         }
@@ -137,6 +147,7 @@ private func ayuGramSettingsControllerEntries(presentationData: PresentationData
     entries.append(.spyHeader)
     entries.append(.spySaveDeleted(settings.saveDeletedMessages))
     entries.append(.spyAutoCleanLabel(autoCleanLabel))
+    entries.append(.spyArchive(AyuSpyArchive.shared.snapshot().count))
     entries.append(.spyFooter)
     return entries
 }
@@ -157,6 +168,7 @@ public func ayuGramSettingsController(context: AccountContext) -> ViewController
         bump()
     }
 
+    var pushSpyImpl: (() -> Void)?
     let arguments = AyuGramSettingsControllerArguments(
         updateHideReadReceipts: { value in
             AyuSettings.shared.hideReadReceipts = value
@@ -175,6 +187,9 @@ public func ayuGramSettingsController(context: AccountContext) -> ViewController
             let current = AyuSettings.shared.autoCleanDays
             let next = options.first(where: { $0 > current }) ?? options[0]
             AyuSettings.shared.autoCleanDays = next
+        },
+        openSpy: {
+            pushSpyImpl?()
         }
     )
 
@@ -196,5 +211,11 @@ public func ayuGramSettingsController(context: AccountContext) -> ViewController
 
     let controller = ItemListController(context: context, state: signal)
     controller.navigationPresentation = .modal
+    pushSpyImpl = { [weak controller] in
+        guard let controller = controller else {
+            return
+        }
+        controller.push(ayuGramSpyController(context: context))
+    }
     return controller
 }

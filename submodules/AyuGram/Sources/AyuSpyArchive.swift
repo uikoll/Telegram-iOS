@@ -1,7 +1,7 @@
 import Foundation
 
 /// One message saved before it was deleted from the account.
-public struct AyuArchivedMessage: Codable {
+public struct AyuArchivedMessage: Codable, Equatable {
     public let peerId: Int64
     public let peerName: String
     public let messageId: Int32
