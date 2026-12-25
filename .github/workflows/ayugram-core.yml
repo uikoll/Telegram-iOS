@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 350
     steps:
       - name: Checkout
@@ -61,6 +61,7 @@ jobs:
           {
             python3 -u build-system/Make/Make.py \
               --bazelUserRoot="$BAZEL_USER_ROOT" \
+              --overrideXcodeVersion \
               build \
               --configurationPath="build-system/appstore-configuration.json" \
               --codesigningInformationPath=build-system/fake-codesigning \
