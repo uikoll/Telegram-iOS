@@ -1,0 +1,92 @@
+name: AyuGram core build
+
+on:
+  push:
+    branches: [ ayugram-13.1.1 ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: core-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set active Xcode path
+        run: |
+          set -e
+          XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["xcode"])')
+          echo "Required Xcode: $XCODE_VERSION"
+          ls /Applications | grep -i Xcode || true
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            echo "Exact Xcode ${XCODE_VERSION} not found, falling back to default"
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Create canonical source directory
+        run: |
+          set -x
+          sudo mkdir -p /Users/Shared
+          cp -R "$GITHUB_WORKSPACE" /Users/Shared/
+          mv "/Users/Shared/$(basename "$GITHUB_WORKSPACE")" /Users/Shared/telegram-ios
+
+      - name: Build the App
+        run: |
+          set -o pipefail
+          SOURCE_DIR=/Users/Shared/telegram-ios
+          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
+          cd "$SOURCE_DIR"
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["app"])')
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          COMMIT_COUNT="$((COMMIT_COUNT+BUILD_NUMBER_OFFSET))"
+          export BUILD_NUMBER="$COMMIT_COUNT"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          {
+            python3 -u build-system/Make/Make.py \
+              --bazelUserRoot="$BAZEL_USER_ROOT" \
+              build \
+              --configurationPath="build-system/appstore-configuration.json" \
+              --codesigningInformationPath=build-system/fake-codesigning \
+              --configuration=release_arm64 \
+              --buildNumber="$BUILD_NUMBER"
+          } 2>&1 | tee build.log
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -x
+          cd /Users/Shared/telegram-ios
+          mkdir -p out
+          shopt -s nullglob
+          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
+            cp "$f" out/Telegram-13.1.1-unsigned.ipa
+          done
+          ls -la out || true
+          if [ -f build.log ]; then cp build.log out/build.log; fi
+
+      - name: Publish core build
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /Users/Shared/telegram-ios
+          gh release view core-build >/dev/null 2>&1 || gh release create core-build --title "AyuGram iOS core (Telegram-iOS 13.1.1)" --notes "Unsigned build of Telegram-iOS release-13.1.1 (AyuGram core base)."
+          if [ -f out/Telegram-13.1.1-unsigned.ipa ]; then gh release upload core-build out/Telegram-13.1.1-unsigned.ipa --clobber; fi
+          if [ -f out/build.log ]; then gh release upload core-build out/build.log --clobber; fi
