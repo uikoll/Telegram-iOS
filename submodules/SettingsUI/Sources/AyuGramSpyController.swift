@@ -5,6 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import ItemListUI
+import PresentationDataUtils
 import AccountContext
 import AyuGram
 
@@ -42,7 +43,7 @@ private enum AyuGramSpyEntry: ItemListNodeEntry {
         case let .message(index, _):
             return Int32(100 + index)
         case .clear:
-            return 2_000_000
+            return Int32.max
         }
     }
 
@@ -93,21 +94,13 @@ private func ayuGramSpyControllerEntries(items: [AyuArchivedMessage]) -> [AyuGra
 }
 
 public func ayuGramSpyController(context: AccountContext) -> ViewController {
-    let statePromise = ValuePromise<[AyuArchivedMessage]>(AyuSpyArchive.shared.snapshot(), ignoreRepeated: false)
-    _ = NotificationCenter.default.addObserver(forName: AyuSpyArchive.changedNotification, object: nil, queue: .main) { _ in
-        statePromise.set(AyuSpyArchive.shared.snapshot())
-    }
-    _ = NotificationCenter.default.addObserver(forName: AyuSettings.changedNotification, object: nil, queue: .main) { _ in
-        statePromise.set(AyuSpyArchive.shared.snapshot())
-    }
-
     let arguments = AyuGramSpyControllerArguments(clear: {
         AyuSpyArchive.shared.clear()
     })
 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
-        statePromise.get()
+        ayuGramArchiveUpdates() |> map { _ in AyuSpyArchive.shared.snapshot() }
     )
     |> deliverOnMainQueue
     |> map { presentationData, items -> (ItemListControllerState, (ItemListNodeState, Any)) in

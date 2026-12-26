@@ -59,9 +59,9 @@ public final class AyuSpyArchive {
         guard days > 0 else {
             return false
         }
-        let cutoff = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970) - Int32(clamping: days * 86400)
+        let cutoff = Date().timeIntervalSince1970 - Double(days) * 86400.0
         let before = self.items.count
-        self.items.removeAll { $0.archivedAt < cutoff }
+        self.items.removeAll { Double($0.archivedAt) < cutoff }
         if self.items.count != before {
             self.saveLocked()
             return true

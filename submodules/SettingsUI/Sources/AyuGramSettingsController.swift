@@ -5,6 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import ItemListUI
+import PresentationDataUtils
 import AccountContext
 import AyuGram
 
@@ -152,22 +153,27 @@ private func ayuGramSettingsControllerEntries(presentationData: PresentationData
     return entries
 }
 
-public func ayuGramSettingsController(context: AccountContext) -> ViewController {
-    let statePromise = ValuePromise<Int>(0, ignoreRepeated: false)
-    let counter = Atomic<Int>(value: 0)
-    let bump: () -> Void = {
-        _ = counter.modify { value in
-            return value + 1
+// Subscribe for the lifetime of the list. Never block the archive writer on
+// the main queue: refreshing the list reads a synchronous snapshot.
+func ayuGramArchiveUpdates() -> Signal<Void, NoError> {
+    return Signal { subscriber in
+        let center = NotificationCenter.default
+        let observers = [AyuSettings.changedNotification, AyuSpyArchive.changedNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { _ in
+                subscriber.putNext(())
+            }
         }
-        let next = counter.with { value in
-            return value
+        subscriber.putNext(())
+        return ActionDisposable {
+            for observer in observers {
+                center.removeObserver(observer)
+            }
         }
-        statePromise.set(next)
     }
-    _ = NotificationCenter.default.addObserver(forName: AyuSettings.changedNotification, object: nil, queue: .main) { _ in
-        bump()
-    }
+    |> deliverOnMainQueue
+}
 
+public func ayuGramSettingsController(context: AccountContext) -> ViewController {
     var pushSpyImpl: (() -> Void)?
     let arguments = AyuGramSettingsControllerArguments(
         updateHideReadReceipts: { value in
@@ -195,7 +201,7 @@ public func ayuGramSettingsController(context: AccountContext) -> ViewController
 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
-        statePromise.get()
+        ayuGramArchiveUpdates()
     )
     |> deliverOnMainQueue
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
